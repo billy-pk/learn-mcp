@@ -1,0 +1,17 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { registerTools } from "./tools.ts";
+
+// Called for every request, so no request ever shares a server with another.
+function createServer(): McpServer {
+  const server = new McpServer({ name: "learn-mcp-step-01", version: "1.0.0" });
+  registerTools(server);
+  return server;
+}
+
+// Created once: the handler itself holds no request data. It serves /mcp.
+const handler = createMcpHandler(createServer, { route: "/mcp" });
+
+export default {
+  fetch: (request, env, ctx) => handler(request, env, ctx),
+} satisfies ExportedHandler;
