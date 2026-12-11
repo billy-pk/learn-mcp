@@ -12,5 +12,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "vitest.config.ts", "cloudflare.config.ts", "vite.config.ts", ".cloudflare/types"]
+  "include": ["src", "test", "comparison", "vitest.config.ts", "cloudflare.config.ts", "vite.config.ts", ".cloudflare/types"]
 }
