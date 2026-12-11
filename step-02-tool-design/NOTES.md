@@ -44,8 +44,13 @@ With memory off, the original words reach the tool. So the tool was usable, and 
 built-in memory was winning over it. A server can't turn that memory off, so a user may need to
 name Stockroom when asking to save a note.
 
+## ChatGPT screenshots
+
+ChatGPT would not expand the tool call, so the `chatgpt*.png` screenshots show the results but not
+the tool names.
+
 ## Reflection
 
 - **What I learned:** i learned to build efficeint tools for mcp servers. i learned that name, tool description and input schema are important to design a perfect tool
-- **What was hard and how I got past it:** when i tried to create a note, my tool was  not called . Rather the note was saved in app memory. i overcome it by mentioning the tool name wile saving note
+- **What was hard and how I got past it:** when i tried to create a note, my tool was  not called . Rather the note was saved in app memory. i overcome it by mentioning the app name  Stockroom wile saving note
 - **What I will learn next on my own:** i will contine to learn more about mcp servers, regarding resources and prompts 
