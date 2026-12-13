@@ -27,6 +27,6 @@ request passed.
 
 ## Reflection
 
-- **Wht I learned** I learned to build a mcp server, test it locally with mcp inspector and then deploy it on cloudflare using cloudflare cli cf
-- **What was hard and how i got past it:**  I updated node to version 26.14.0 ans set this version as default. But claude kept using node version 22.12.0 Then i realized that i was running claude in a previously opened terminal . I also learned how to login to cloudflare and get a sub domain
-- **What i will learn on my own** i will learn to design good tools
+- **What I learned:** I learned to build a mcp server, test it locally with mcp inspector and then deploy it on cloudflare using cloudflare cli cf
+- **What was hard and how I got past it:** I updated node to version 26.14.0 and set this version as default. But Claude kept using node version 22.12.0. Then I realized that I was running claude in a previously opened terminal . I also learned how to log in to cloudflare and get a sub domain
+- **What I will learn next on my own:** I will learn to design good tools
