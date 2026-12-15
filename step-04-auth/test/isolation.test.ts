@@ -188,4 +188,31 @@ describe("every user has a company, and its name is not an email address", () =>
     expect(again.orgId).not.toBe(first.orgId); // a new company, made on the way in
     expect((await clientFor(again.token).call("list_notes", {})).isError).not.toBe(true);
   });
+
+  it("gets a user unstuck when sign-up saved the company but not their membership", async () => {
+    const first = await connect("half-made@example.com");
+    // Only the membership is missing. The company row stays, and still holds its unique slug.
+    await env.DB.prepare('DELETE FROM member WHERE "userId" = ?1').bind(first.userId).run();
+
+    const again = await connect("half-made@example.com");
+    expect(again.userId).toBe(first.userId);
+    expect(again.orgId).not.toBe(first.orgId);
+    // They are the admin of the new company, so the admin-only tool works.
+    const people = await clientFor(again.token).call("list_company_members", {});
+    expect(people.structuredContent.members.map((m: any) => m.email)).toEqual(["half-made@example.com"]);
+  });
+
+  it("never puts a removed user back into their old company when it makes them a new one", async () => {
+    const founder = await connect("founder@example.com");
+    const colleague = await connect("colleague@example.com");
+    await addMember(founder.orgId, colleague.userId, "admin");
+    // The colleague now runs the company, and the founder has been removed from it.
+    await env.DB.prepare('DELETE FROM member WHERE "organizationId" = ?1 AND "userId" = ?2')
+      .bind(founder.orgId, founder.userId)
+      .run();
+
+    const again = await connect("founder@example.com");
+    expect(again.orgId).not.toBe(founder.orgId);
+    expect((await mcpRequest(founder.token, "tools/list", {})).status).toBe(403); // old company stays shut
+  });
 });

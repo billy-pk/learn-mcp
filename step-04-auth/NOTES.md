@@ -20,7 +20,7 @@ Run these inside `step-04-auth/`.
 | Local secrets | copy `.dev.vars.example` to `.dev.vars` and fill in `BETTER_AUTH_SECRET` (the tests need it) |
 | Run locally | `npm run dev`, then open `http://localhost:5173/sign-in` (see "Local testing") |
 | Type-check | `npm run typecheck` |
-| Test | `npm test` (91 tests, about 30 seconds) |
+| Test | `npm test` (93 tests, about 30 seconds) |
 | Auth schema | `npx auth generate --config scripts/auth-schema.ts --output migrations/0001_better_auth.sql -y` |
 | Apply migration | `cf d1 migrations apply <database-id> --local --dir migrations` first, then without `--local` for the remote database |
 | Deploy | `cf deploy --secrets-file <file>` the first time (see "Deploying") |
@@ -102,8 +102,8 @@ Neither client used Dynamic Client Registration. It is switched on only as the f
 ## Security review (instruction 8)
 
 I looked at token validation, redirect URIs, secret handling, CORS and the CIMD fetcher. Results.
-All fixes in this table are deployed (two redeploys, both without the secrets file). After the last
-one, `cf workers secrets list` still showed `BETTER_AUTH_SECRET` bound, `/mcp` answered 401 with
+All fixes in this table are deployed except the second half of the "user with no company" fix, which
+is **not deployed yet**. After the first two redeploys (both without the secrets file), `cf workers secrets list` still showed `BETTER_AUTH_SECRET` bound, `/mcp` answered 401 with
 `resource_metadata`, and the user and company counts were unchanged. A fresh sign-in at
 17:32 UTC on 15 December, after both redeploys that had no secrets file (16:17 and 17:21), produced a
 new refresh token. Issuing it meant unlocking the one signing key (created at 09:52 by the first
@@ -119,7 +119,7 @@ deploy) with `BETTER_AUTH_SECRET`, so the secret survives a redeploy and still w
 | CORS and cross-site | `/mcp` sends no `Access-Control-Allow-Origin` to another site, and the cookie-based sign-in refuses another site's `Origin` with 403. Claude and ChatGPT connect from their own servers, so they need no CORS | Left closed on purpose. A browser-only client (such as the web MCP Inspector connecting directly) would fail the preflight. Pinned with tests, including that the session cookie is HttpOnly, Secure and SameSite |
 | Pages | The three pages carry a content-security policy with a fresh nonce, no `unsafe-inline`, `frame-ancestors 'none'` and no caching | Tests |
 | Names from emails | The sign-up page used the email as the name when the field was empty, and the company is named after the name, so an email address ended up in a company name that other members can see | **Fixed and deployed:** the page uses the part before the `@`, and the company name never contains an `@` (`My company` when there is no name). The second account on the live server was created before this and still has an email in its company name |
-| A user with no company | The company is made by a sign-up hook that can fail once, which would leave that user stuck at an empty company picker on every connection | **Fixed and deployed:** connecting creates the company if there is none. Tested by deleting a user's company and connecting again |
+| A user with no company | The company is made by a sign-up hook that can fail once, which would leave that user stuck at an empty company picker on every connection | **Fixed in two parts.** First (deployed): connecting creates the company if there is none. That missed a case: if sign-up saved the company but not the membership, the old company still held its unique slug, and sign-in failed with `ORGANIZATION_ALREADY_EXISTS`. Second (**not deployed yet**): the repair uses a new slug, so it always makes a new company. It never rejoins the old one, because that would let a removed user back in as an admin. Two tests cover this, and both failed before the fix. A half-made company stays behind as an empty row with no members |
 | Role rules | `owner`, `admin,member` and spacing were handled but untested, and an unknown role must never count as admin | Tests for each |
 | Sign-in brute force | I sent 12 wrong passwords in a row to the live server and every one was answered normally. There is no throttling | **Not fixed in this step.** Per-user rate limits belong to Durable Objects (step 11). Recorded under known gaps |
 

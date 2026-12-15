@@ -40,12 +40,21 @@ type HookApi = {
 // Every user gets a company of their own, named after them. The name is shown to other people in
 // the company, so an email address (which an app or a blank form field can pass in as the name) is
 // never used for it.
-async function createPersonalCompany(api: HookApi, user: { id: string; name?: string | null }) {
+//
+// Slugs are unique. Sign-up uses a fixed one. The repair (see shouldRedirect) passes a suffix,
+// because the first company may still exist and hold that slug: its membership row may never have
+// been saved, or the user may have been removed from it. A removed user must not be put back, so
+// the repair always makes a new company and never rejoins the old one.
+async function createPersonalCompany(
+  api: HookApi,
+  user: { id: string; name?: string | null },
+  slugSuffix = "",
+) {
   const person = user.name && !user.name.includes("@") ? user.name : undefined;
   await api.createOrganization({
     body: {
       name: person ? `${person}'s company` : "My company",
-      slug: `personal-${user.id.toLowerCase()}`,
+      slug: `personal-${user.id.toLowerCase()}${slugSuffix}`,
       userId: user.id,
     },
   });
@@ -88,7 +97,7 @@ export function createAuth(env: AuthEnv) {
             // The company made at sign-up can fail once (it runs in a hook). Without this, that user
             // would reach the company picker with nothing to pick, on every connection, for good.
             if (companies.length === 0) {
-              await createPersonalCompany(api, user);
+              await createPersonalCompany(api, user, `-${crypto.randomUUID()}`);
               companies = await api.listOrganizations({ headers });
             }
             // No valid active company yet: the user must pick one.
