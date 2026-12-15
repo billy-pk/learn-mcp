@@ -98,11 +98,25 @@ const selectCompany = () =>
 const consent = () =>
   page(
     "Allow access?",
-    `<p><strong id="client"></strong> wants to use your Stockroom notes on your behalf. It will be able to:</p>
-<ul id="scopes"></ul><button id="yes">Allow</button><button id="no">Deny</button>`,
+    `<p><strong id="client"></strong> wants to use your Stockroom notes on your behalf.</p>
+<p id="where"></p><p id="warn" class="err"></p>
+<p>It will be able to:</p><ul id="scopes"></ul><button id="yes">Allow</button><button id="no">Deny</button>`,
     `
   const params = new URLSearchParams(query);
-  $('client').textContent = params.get('client_id') || 'An app';
+  const clientId = params.get('client_id') || '';
+  $('client').textContent = clientId || 'An app';
+  // Where you are sent after you click Allow. This is the part worth reading: a look-alike app
+  // can pick any name it likes, but it cannot make this address say claude.ai.
+  try { $('where').textContent = 'After you allow, you will be sent to ' + new URL(params.get('redirect_uri')).host + '.'; }
+  catch { $('where').textContent = ''; }
+  // An app that identified itself with a web address (CIMD) can be traced to that address. One that
+  // registered itself with a name of its own choosing cannot be checked, so say so.
+  if (!clientId.startsWith('https://')) $('warn').textContent = 'This app registered itself, and its name is not verified. Only allow it if you started this connection yourself.';
+  // The name the app gave for itself. Shown as text only, and never trusted as who it is.
+  fetch('/api/auth/oauth2/public-client?client_id=' + encodeURIComponent(clientId))
+    .then((r) => (r.ok ? r.json() : null))
+    .then((c) => { if (c && c.client_name) $('client').textContent = c.client_name + ' (' + clientId + ')'; })
+    .catch(() => {});
   for (const s of (params.get('scope') || '').split(' ').filter(Boolean)) {
     const li = document.createElement('li'); li.textContent = s; $('scopes').append(li);
   }

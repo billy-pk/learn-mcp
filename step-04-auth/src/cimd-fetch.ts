@@ -18,6 +18,9 @@ export async function fetchClientMetadataResource(
   if (url.protocol !== "https:") throw new TypeError("metadata URL must use https");
   if (url.username || url.password) throw new TypeError("metadata URL must not carry credentials");
   if (!isPublicRoutableHost(url.hostname)) throw new TypeError("metadata host is not public");
+  // A metadata document lives on the normal HTTPS port. Refusing others stops the server being
+  // used to probe other services (SSH, databases) on a public host.
+  if (url.port !== "" && url.port !== "443") throw new TypeError("metadata URL must use port 443");
 
   const signal = AbortSignal.any([
     AbortSignal.timeout(TIMEOUT_MS),
