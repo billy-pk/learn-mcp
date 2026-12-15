@@ -3,7 +3,9 @@ import { createMcpHandler } from "agents/mcp/server";
 import { registerNotePrompts } from "./prompts.ts";
 import { registerNoteResources } from "./resources.ts";
 import { registerNoteTools } from "./notes.ts";
-import { createAuth } from "./auth.ts";
+import { requireMcpAuth } from "@better-auth/mcp";
+import { createAuth, mcpResource } from "./auth.ts";
+import { resolveIdentity, runAs } from "./identity.ts";
 import { authPage } from "./pages.ts";
 
 // Called for every request, so no request ever shares a server with another.
@@ -33,7 +35,28 @@ export default {
     const page = authPage(pathname);
     if (page) return page;
 
-    // TODO(step 04, instruction 5): require a valid token here. /mcp is open until then.
-    return handler(request, env, ctx);
+    if (pathname === "/mcp") {
+      // requireMcpAuth checks the token's signature, issuer, audience (this server's /mcp URL)
+      // and expiry. With no valid token it answers 401 plus a WWW-Authenticate header pointing
+      // at our discovery document, which is what makes Claude and ChatGPT start the sign-in.
+      return requireMcpAuth(
+        createAuth(env),
+        async (verified, claims) => {
+          // The token is valid. Now check this user still belongs to the company they chose.
+          const identity = await resolveIdentity(env.DB, claims);
+          if (!identity) {
+            return Response.json(
+              { error: "forbidden", error_description: "You are not a member of the company chosen for this connection. Reconnect and choose a company." },
+              { status: 403 },
+            );
+          }
+          // Tools read identity with currentIdentity(); it is gone when the request ends.
+          return runAs(identity, () => handler(verified, env, ctx));
+        },
+        { resource: mcpResource(env) },
+      )(request);
+    }
+
+    return new Response("Not found", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
