@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { registerNotePrompts } from "./prompts.ts";
 import { registerNoteResources } from "./resources.ts";
 import { registerNoteTools } from "./notes.ts";
+import { registerMemberTools } from "./members.ts";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createAuth, mcpResource } from "./auth.ts";
 import { resolveIdentity, runAs } from "./identity.ts";
@@ -13,6 +14,7 @@ function createServer(): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-04", version: "1.0.0" });
   // Tools change notes, so they tell the handler when the resource list changed.
   registerNoteTools(server, () => handler.notify.resourcesChanged());
+  registerMemberTools(server);
   registerNoteResources(server);
   registerNotePrompts(server);
   return server;

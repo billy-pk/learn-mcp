@@ -1,0 +1,156 @@
+import { env } from "cloudflare:workers";
+import { beforeAll, describe, expect, it } from "vitest";
+import { applyMigration, clientFor, connect, mcpRequest, type Connection } from "./helpers.ts";
+
+// Three people, two companies:
+//   Alice  admin of company A (her personal company)
+//   Bob    admin of company B (his own), and also a plain member of company A
+//   Carol  a member of company A, used for the removal test
+let alice: Connection; // Alice, connected to company A
+let bobInB: Connection; // Bob, connected to his own company B
+let bobInA: Connection; // Bob, connected to company A, as a member
+let carolInA: Connection;
+
+async function addMember(orgId: string, userId: string, role: string) {
+  await env.DB.prepare(
+    'INSERT INTO member (id, "organizationId", "userId", role, "createdAt") VALUES (?1, ?2, ?3, ?4, ?5)',
+  )
+    .bind(crypto.randomUUID(), orgId, userId, role, new Date().toISOString())
+    .run();
+}
+
+async function setRole(orgId: string, userId: string, role: string) {
+  await env.DB.prepare('UPDATE member SET role = ?3 WHERE "organizationId" = ?1 AND "userId" = ?2')
+    .bind(orgId, userId, role)
+    .run();
+}
+
+beforeAll(async () => {
+  await applyMigration();
+  alice = await connect("alice@example.com");
+  bobInB = await connect("bob@example.com");
+  carolInA = await connect("carol-seed@example.com"); // creates Carol's account and her own company
+  // Put Bob and Carol into Alice's company as plain members, then connect them to it.
+  await addMember(alice.orgId, bobInB.userId, "member");
+  await addMember(alice.orgId, carolInA.userId, "member");
+  bobInA = await connect("bob@example.com", alice.orgId);
+  carolInA = await connect("carol-seed@example.com", alice.orgId);
+});
+
+describe("signing in", () => {
+  it("answers 401 with discovery info when there is no token", async () => {
+    const response = await mcpRequest(undefined, "tools/list", {});
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toContain("resource_metadata=");
+  });
+
+  it("answers 401 for a token that is not ours", async () => {
+    const response = await mcpRequest("not-a-real-token", "tools/list", {});
+    expect(response.status).toBe(401);
+  });
+
+  it("puts the chosen company in the token, so each connection is for one company", () => {
+    expect(bobInB.userId).toBe(bobInA.userId); // same person...
+    expect(bobInB.orgId).not.toBe(bobInA.orgId); // ...two different companies
+    expect(bobInA.orgId).toBe(alice.orgId);
+  });
+});
+
+describe("Tenant isolation: notes", () => {
+  it("never shows one user's note to another user", async () => {
+    const a = clientFor(alice.token);
+    const b = clientFor(bobInB.token);
+    const secret = await a.call("create_note", {
+      title: "Alice only",
+      body: "Karachi Foods pays late.",
+      category: "other",
+    });
+    const id: string = secret.structuredContent.note.id;
+
+    // Bob, in another company, cannot find it by ID, by list, by resource, or delete it.
+    expect((await b.call("get_note", { id })).isError).toBe(true);
+    expect((await b.call("delete_note", { id })).isError).toBe(true);
+    const listed = await b.call("list_notes", {});
+    expect(listed.structuredContent.notes.map((n: any) => n.id)).not.toContain(id);
+    const resources = await b.rpc("resources/list", {});
+    expect(resources.resources.map((r: any) => r.uri)).not.toContain(`note://${id}`);
+    expect((await b.rpcRaw("resources/read", { uri: `note://${id}` })).error).toBeDefined();
+
+    // And Alice's note is still there, untouched by Bob's delete attempt.
+    expect((await a.call("get_note", { id })).isError).not.toBe(true);
+  });
+
+  it("keeps notes private even between two users of the same company", async () => {
+    const a = clientFor(alice.token);
+    const bobHere = clientFor(bobInA.token); // Bob as a member of Alice's company
+    const note = await a.call("create_note", { title: "Alice's call", body: "private", category: "call" });
+    const id: string = note.structuredContent.note.id;
+    expect((await bobHere.call("get_note", { id })).isError).toBe(true);
+    const listed = await bobHere.call("list_notes", {});
+    expect(listed.structuredContent.notes.map((n: any) => n.id)).not.toContain(id);
+  });
+
+  it("keeps one person's notes separate in each company they belong to", async () => {
+    const inB = clientFor(bobInB.token);
+    const inA = clientFor(bobInA.token);
+    const note = await inB.call("create_note", { title: "Bob's own company", body: "x", category: "other" });
+    const id: string = note.structuredContent.note.id;
+    // Same person, but the token is for company A, so company B's note is out of reach.
+    expect((await inA.call("get_note", { id })).isError).toBe(true);
+  });
+
+  it("has no tool that takes a company or user ID", async () => {
+    const { tools } = await clientFor(alice.token).rpc("tools/list", {});
+    for (const tool of tools) {
+      const fields = Object.keys(tool.inputSchema.properties ?? {});
+      for (const field of fields) expect(field).not.toMatch(/org|company|tenant|user/i);
+    }
+  });
+});
+
+describe("Tenant isolation: list_company_members", () => {
+  it("lets an admin see their own company's people", async () => {
+    const result = await clientFor(alice.token).call("list_company_members", {});
+    expect(result.isError).not.toBe(true);
+    const emails = result.structuredContent.members.map((m: any) => m.email).sort();
+    expect(emails).toEqual(["alice@example.com", "bob@example.com", "carol-seed@example.com"]);
+  });
+
+  it("tells a member 403 and does not list anyone", async () => {
+    const result = await clientFor(bobInA.token).call("list_company_members", {});
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("403");
+    expect(result.structuredContent).toBeUndefined();
+  });
+
+  it("shows an admin only their own company, never another's", async () => {
+    // Bob is an admin of company B, which holds only Bob.
+    const result = await clientFor(bobInB.token).call("list_company_members", {});
+    expect(result.structuredContent.members.map((m: any) => m.email)).toEqual(["bob@example.com"]);
+  });
+});
+
+describe("authority is checked on every request, not when the token was issued", () => {
+  it("lets a promotion and a demotion take effect on the very next call", async () => {
+    const bob = clientFor(bobInA.token); // one token the whole time
+    expect((await bob.call("list_company_members", {})).isError).toBe(true);
+
+    await setRole(alice.orgId, bobInA.userId, "admin");
+    expect((await bob.call("list_company_members", {})).isError).not.toBe(true);
+
+    await setRole(alice.orgId, bobInA.userId, "member");
+    expect((await bob.call("list_company_members", {})).isError).toBe(true);
+  });
+
+  it("shuts a removed member out on the very next call, though their token is still valid", async () => {
+    const carol = clientFor(carolInA.token);
+    expect((await carol.call("list_notes", {})).isError).not.toBe(true);
+
+    await env.DB.prepare('DELETE FROM member WHERE "organizationId" = ?1 AND "userId" = ?2')
+      .bind(alice.orgId, carolInA.userId)
+      .run();
+
+    const response = await mcpRequest(carolInA.token, "tools/list", {});
+    expect(response.status).toBe(403);
+  });
+});

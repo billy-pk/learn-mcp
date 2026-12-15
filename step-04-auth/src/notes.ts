@@ -1,10 +1,18 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
+import { currentIdentity } from "./identity.ts";
 
 // Notes live in Workers KV, which every copy of the Worker can read.
 // A variable in this file would exist in one copy only, and vanish with it.
-const PREFIX = "note:";
+//
+// Every key starts with the company and the owner: org:<orgId>:user:<userId>:note:<noteId>.
+// The prefix is built from the verified identity, never from tool input, so a tool can only ever
+// reach keys under its own caller's prefix. Another user's note ID is simply not found.
+function keyPrefix(): string {
+  const { orgId, userId } = currentIdentity();
+  return `org:${orgId}:user:${userId}:note:`;
+}
 
 // One schema for each shape gives the type, the runtime check and the JSON Schema.
 export const category = z.enum(["call", "meeting", "follow_up", "other"]);
@@ -36,17 +44,18 @@ function notFound(id: string): CallToolResult {
 }
 
 export async function readNote(id: string): Promise<Note | undefined> {
-  const stored = await env.NOTES.get(PREFIX + id, "json");
+  const stored = await env.NOTES.get(keyPrefix() + id, "json");
   return stored === null ? undefined : note.parse(stored);
 }
 
-// KV lists keys in name order, not by date, so read every summary and sort here.
+// Lists only the caller's own notes. KV lists keys in name order, not by date, so read every
+// summary and sort here.
 // Fine for a few thousand notes; a database does this properly from step 5.
 export async function allSummaries(): Promise<Summary[]> {
   const summaries: Summary[] = [];
   let cursor: string | undefined;
   do {
-    const page = await env.NOTES.list<Summary>({ prefix: PREFIX, cursor });
+    const page = await env.NOTES.list<Summary>({ prefix: keyPrefix(), cursor });
     for (const key of page.keys) {
       if (key.metadata) summaries.push(key.metadata);
     }
@@ -155,7 +164,7 @@ export function registerNoteTools(server: McpServer, onNotesChanged: () => void)
         ...input,
       };
       const metadata: Summary = summary.parse(created);
-      await env.NOTES.put(PREFIX + created.id, JSON.stringify(created), { metadata });
+      await env.NOTES.put(keyPrefix() + created.id, JSON.stringify(created), { metadata });
       onNotesChanged();
       return {
         content: [{ type: "text", text: `Saved note "${created.title}" (ID ${created.id}).` }],
@@ -183,7 +192,7 @@ export function registerNoteTools(server: McpServer, onNotesChanged: () => void)
     async ({ id }) => {
       const found = await readNote(id);
       if (!found) return notFound(id);
-      await env.NOTES.delete(PREFIX + id);
+      await env.NOTES.delete(keyPrefix() + id);
       onNotesChanged();
       return {
         content: [{ type: "text", text: `Deleted note "${found.title}".` }],

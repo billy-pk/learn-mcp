@@ -1,49 +1,20 @@
-import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { applyMigration, clientFor, connect } from "./helpers.ts";
 
-type ToolResult = {
-  isError?: boolean;
-  content: { type: string; text: string }[];
-  structuredContent?: any; // each tool has its own shape; the tests assert on it
-};
+// Every request below is made as a signed-in user (Alice), with a real access token from the
+// real OAuth flow. Without one, /mcp answers 401 (see isolation.test.ts).
+let rpc: ReturnType<typeof clientFor>["rpc"];
+let rpcRaw: ReturnType<typeof clientFor>["rpcRaw"];
+let call: ReturnType<typeof clientFor>["call"];
 
-// One stateless MCP request, sent to the Worker the way a client would send it.
-async function rpc(method: string, params: Record<string, unknown>) {
-  const name = (params.name ?? params.uri) as string | undefined;
-  const response = await exports.default.fetch("http://localhost/mcp", {
-    method: "POST",
-    headers: {
-      Host: "localhost",
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2026-07-28",
-      "Mcp-Method": method,
-      ...(name && { "Mcp-Name": name }),
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "vitest", version: "1.0.0" },
-        },
-      },
-    }),
-  });
-  expect(response.status).toBe(200);
-  return ((await response.json()) as { result: any }).result;
-}
-
-function call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-  return rpc("tools/call", { name, arguments: args });
-}
+beforeAll(async () => {
+  await applyMigration();
+  const alice = await connect("alice@example.com");
+  ({ rpc, rpcRaw, call } = clientFor(alice.token));
+});
 
 describe("notes tools", () => {
-  it("lists four tools with annotations that match what they do", async () => {
+  it("lists five tools with annotations that match what they do", async () => {
     const { tools } = await rpc("tools/list", {});
     const hints = Object.fromEntries(
       tools.map((t: any) => [t.name, [t.annotations.readOnlyHint, t.annotations.destructiveHint]]),
@@ -53,6 +24,7 @@ describe("notes tools", () => {
       get_note: [true, undefined],
       create_note: [false, false],
       delete_note: [false, true],
+      list_company_members: [true, undefined],
     });
   });
 
@@ -105,36 +77,6 @@ describe("notes tools", () => {
     expect(result.content[0]?.text).toContain(field);
   });
 });
-
-// A client may get a JSON-RPC error instead of a result, so keep the whole body.
-async function rpcRaw(method: string, params: Record<string, unknown>) {
-  const response = await exports.default.fetch("http://localhost/mcp", {
-    method: "POST",
-    headers: {
-      Host: "localhost",
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2026-07-28",
-      "Mcp-Method": method,
-      ...("uri" in params && { "Mcp-Name": String(params.uri) }),
-      ...("name" in params && { "Mcp-Name": String(params.name) }),
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method,
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "vitest", version: "1.0.0" },
-        },
-      },
-    }),
-  });
-  return (await response.json()) as { result?: any; error?: { message: string } };
-}
 
 describe("notes as resources", () => {
   it("lists a note, reads it back, and stops listing it once deleted", async () => {
