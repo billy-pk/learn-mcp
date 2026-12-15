@@ -370,6 +370,15 @@ describe("the sign-in pages", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("tells Better Auth why the user is back: 'selected' after a sign-in, 'created' after a sign-up", async () => {
+    // The page's script is not run by these tests, so pin the part that once broke sign-in for an
+    // existing account ("Missing parameters"): the continue call needs one of these flags.
+    const html = await (await send("/sign-in")).text();
+    expect(html).toContain("resume(kind === 'up' ? { created: true } : { selected: true })");
+    expect(html).toContain("/sign-in/email");
+    expect(html).toContain("/sign-up/email");
+  });
+
   it("uses a new nonce on every response", async () => {
     const nonce = async () => ((await send("/sign-in")).headers.get("content-security-policy") ?? "").match(/nonce-([^']+)/)?.[1];
     expect(await nonce()).not.toBe(await nonce());

@@ -55,17 +55,13 @@ export class Browser {
 
 export type Connection = { token: string; userId: string; orgId: string };
 
-// Does what Claude or ChatGPT does when a user adds the connector: register as a client, sign in,
-// choose a company, consent, and swap the code for an access token. No shortcuts, so the tests
+// Does what Claude or ChatGPT does when a user adds the connector: register as a client, get sent
+// to the sign-in page, sign in there, choose a company, consent, and swap the code for an access
+// token. No shortcuts, so the tests
 // exercise the real token the server will see.
 export async function connect(email: string, chooseOrgId?: string): Promise<Connection> {
-  const browser = new Browser();
+  const browser = new Browser(); // no session yet, exactly as when an app first sends someone here
   const password = "correct-horse-battery";
-  let session = await browser.send("POST", "/api/auth/sign-up/email", { email, password, name: email });
-  if (session.status !== 200) {
-    session = await browser.send("POST", "/api/auth/sign-in/email", { email, password });
-  }
-  expect(session.status).toBe(200);
 
   const registered = await browser.send("POST", "/api/auth/oauth2/register", {
     redirect_uris: [REDIRECT],
@@ -117,11 +113,20 @@ export async function connect(email: string, chooseOrgId?: string): Promise<Conn
     } else if (url.pathname === "/consent") {
       reply = await browser.send("POST", "/api/auth/oauth2/consent", { accept: true, oauth_query });
     } else if (url.pathname === "/sign-in") {
-      reply = await browser.send("POST", "/api/auth/oauth2/continue", { oauth_query });
+      // What the sign-in page does: get a session, then ask Better Auth to carry on. A new person
+      // creates an account (flag "created"); an existing one signs in (flag "selected").
+      const signedUp = await browser.send("POST", "/api/auth/sign-up/email", { email, password, name: email });
+      if (signedUp.status === 200) {
+        reply = await browser.send("POST", "/api/auth/oauth2/continue", { oauth_query, created: true });
+      } else {
+        const signedIn = await browser.send("POST", "/api/auth/sign-in/email", { email, password });
+        expect(signedIn.status, `sign-in for ${email}: ${JSON.stringify(signedIn.body)}`).toBe(200);
+        reply = await browser.send("POST", "/api/auth/oauth2/continue", { oauth_query, selected: true });
+      }
     } else {
       throw new Error(`Unexpected page in the sign-in flow: ${next}`);
     }
-    expect(reply.status).toBe(200);
+    expect(reply.status, `${url.pathname} step for ${email}: ${JSON.stringify(reply.body)}`).toBe(200);
     next = reply.body.url;
   }
   const code = new URL(next).searchParams.get("code");
@@ -140,7 +145,7 @@ export async function connect(email: string, chooseOrgId?: string): Promise<Conn
       resource: RESOURCE,
     }),
   );
-  expect(token.status).toBe(200);
+  expect(token.status, `token exchange for ${email}: ${JSON.stringify(token.body)}`).toBe(200);
   const accessToken: string = token.body.access_token;
   const claims = JSON.parse(atob(accessToken.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/")));
   return { token: accessToken, userId: claims.sub, orgId: claims["https://stockroom.example/org"] };

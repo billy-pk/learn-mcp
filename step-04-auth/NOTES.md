@@ -20,7 +20,7 @@ Run these inside `step-04-auth/`.
 | Local secrets | copy `.dev.vars.example` to `.dev.vars` and fill in `BETTER_AUTH_SECRET` (the tests need it) |
 | Run locally | `npm run dev`, then open `http://localhost:5173/sign-in` (see "Local testing") |
 | Type-check | `npm run typecheck` |
-| Test | `npm test` (90 tests, about 30 seconds) |
+| Test | `npm test` (91 tests, about 30 seconds) |
 | Auth schema | `npx auth generate --config scripts/auth-schema.ts --output migrations/0001_better_auth.sql -y` |
 | Apply migration | `cf d1 migrations apply <database-id> --local --dir migrations` first, then without `--local` for the remote database |
 | Deploy | `cf deploy --secrets-file <file>` the first time (see "Deploying") |
@@ -149,6 +149,20 @@ complete a full browser sign-in against the local server. The tests and my scrip
   been created (the database had no users), and the same pages loaded again without any change from
   me. I believe it was an unstable route between my network and Cloudflare, but I could not prove it.
   Retrying worked.
+- **"Missing parameters" when signing in with an existing account.** My sign-in page sent no flag
+  after **Sign in**. Better Auth's `/oauth2/continue` only carries on when the request says why the
+  user is back: `created: true` after a sign-up, `selected: true` after a sign-in. **Create account**
+  worked, so I never saw it; it only showed when I reconnected with an account that already existed
+  and had no session. My tests missed it because they signed in *before* the OAuth flow began, so
+  the "sent to /sign-in first" path was never run. I first tried sending the signed query in the
+  sign-in request itself, which the library's own hook seems built for, but it answered 401 unless a
+  session cookie was already there, so I went back to two steps with the right flag. Fixed in
+  `src/pages.ts`. The tests now start with no session, mirror the page's steps, and one test pins the
+  two flags in the page's script. I put the bug back on purpose and the tests showed the same
+  "Missing parameters". I also ran the real page in a browser against `npm run dev` for both Sign in
+  and Create account, through the consent page to the redirect with a code.
+- **A browser that keeps its session skips the sign-in page.** Disconnecting a connector does not sign
+  you out of the server. To see the sign-in page again you need a private window or a sign-out.
 - **Circular types.** The config imports `src/index.ts`, and `Env` is generated from the config, so
   code that took its types from `Env` made TypeScript lose them. I gave `createAuth` its own small
   `AuthEnv` type and annotated the `fetch` return type.

@@ -61,9 +61,13 @@ const signIn = () =>
   async function go(kind) {
     const email = $('email').value, password = $('password').value;
     try {
+      // First get a session, then tell Better Auth to carry on with the authorization Claude or
+      // ChatGPT started. It needs to be told WHY we are back, and a plain sign-in has no flag of its
+      // own: "created" means a new account was just made, "selected" means an existing one signed in.
       if (kind === 'up') await call('/sign-up/email', { email, password, name: $('name').value || email.split('@')[0] });
       else await call('/sign-in/email', { email, password });
-      await resume(kind === 'up' ? { created: true } : {});
+      if (!query) return fail('You are signed in. Go back to the app you were connecting and connect again.');
+      await resume(kind === 'up' ? { created: true } : { selected: true });
     } catch (e) { fail(e.message); }
   }
   $('f').addEventListener('submit', (e) => { e.preventDefault(); go('in'); });
