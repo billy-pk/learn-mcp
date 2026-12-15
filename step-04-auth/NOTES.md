@@ -102,9 +102,10 @@ Neither client used Dynamic Client Registration. It is switched on only as the f
 ## Security review (instruction 8)
 
 I looked at token validation, redirect URIs, secret handling, CORS and the CIMD fetcher. Results.
-The first two fixes in this table (the fetcher's port rule and the consent page) are deployed: I redeployed without the secrets file, and `cf workers secrets
-list` showed `BETTER_AUTH_SECRET` still bound. I have not yet seen a new token issued after the
-redeploy, so I kept the secrets file until I have.
+All fixes in this table are deployed (two redeploys, both without the secrets file). After the last
+one, `cf workers secrets list` still showed `BETTER_AUTH_SECRET` bound, `/mcp` answered 401 with
+`resource_metadata`, and the user and company counts were unchanged. I have not yet seen a new
+token issued after a redeploy, so I kept the secrets file until I have.
 
 | Area | What I found | What I did |
 | --- | --- | --- |
@@ -115,8 +116,8 @@ redeploy, so I kept the secrets file until I have.
 | Consent page | It showed only the raw `client_id`. For an app that registered itself that is a random string, so I could not tell who I was approving | **Fixed:** it now shows the app's name and the address I will be sent to after Allow, and warns when the app registered itself and its name is not verified |
 | CORS and cross-site | `/mcp` sends no `Access-Control-Allow-Origin` to another site, and the cookie-based sign-in refuses another site's `Origin` with 403. Claude and ChatGPT connect from their own servers, so they need no CORS | Left closed on purpose. A browser-only client (such as the web MCP Inspector connecting directly) would fail the preflight. Pinned with tests, including that the session cookie is HttpOnly, Secure and SameSite |
 | Pages | The three pages carry a content-security policy with a fresh nonce, no `unsafe-inline`, `frame-ancestors 'none'` and no caching | Tests |
-| Names from emails | The sign-up page used the email as the name when the field was empty, and the company is named after the name, so an email address ended up in a company name that other members can see | **Fixed in code, not deployed:** the page uses the part before the `@`, and the company name never contains an `@` (`My company` when there is no name). The second account on the live server was created before this and still has an email in its company name |
-| A user with no company | The company is made by a sign-up hook that can fail once, which would leave that user stuck at an empty company picker on every connection | **Fixed in code, not deployed:** connecting creates the company if there is none. Tested by deleting a user's company and connecting again |
+| Names from emails | The sign-up page used the email as the name when the field was empty, and the company is named after the name, so an email address ended up in a company name that other members can see | **Fixed and deployed:** the page uses the part before the `@`, and the company name never contains an `@` (`My company` when there is no name). The second account on the live server was created before this and still has an email in its company name |
+| A user with no company | The company is made by a sign-up hook that can fail once, which would leave that user stuck at an empty company picker on every connection | **Fixed and deployed:** connecting creates the company if there is none. Tested by deleting a user's company and connecting again |
 | Role rules | `owner`, `admin,member` and spacing were handled but untested, and an unknown role must never count as admin | Tests for each |
 | Sign-in brute force | I sent 12 wrong passwords in a row to the live server and every one was answered normally. There is no throttling | **Not fixed in this step.** Per-user rate limits belong to Durable Objects (step 11). Recorded under known gaps |
 
@@ -168,8 +169,7 @@ Screenshots in this folder: `claude.png`, `claude_list.png`, `claude_tennant_iso
 
 - **Email is not verified**, so anyone can sign up with any address. A real product needs email
   verification, and probably invitations.
-- **One live company still has an email in its name** (see the table). New accounts do not, once
-  this is deployed.
+- **One live company still has an email in its name** (see the table). New accounts do not.
 - **No Worker logs.** Observability is not switched on, so `cf observability tail` showed nothing.
 - **The `member` role was proven by tests only.** On the live server both accounts are admins of
   their own company. I have not inserted a `member` row there to see the 403 in a real client.
