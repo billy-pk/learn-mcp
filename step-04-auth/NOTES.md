@@ -185,10 +185,6 @@ Screenshots in this folder: `claude.png`, `claude_list.png`, `claude_tennant_iso
 - **The CIMD fetcher cannot pin the connection to an address it checked** (the Node version can).
   I rely on Cloudflare not letting a Worker connect to private addresses. I did not test that.
 
-## Practice
-
-Practice: <!-- your answers, given before you saw the key, e.g. 1 B, 2 D, 3 A, … -->
-
 ## Reflection
 
 - **What I learned**  i learned to add authetication to mcp server. i learned about oauth protocol    and better auth library. I also learned about cloudflare D1 (sqlite database)
