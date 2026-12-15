@@ -3,6 +3,8 @@ import { createMcpHandler } from "agents/mcp/server";
 import { registerNotePrompts } from "./prompts.ts";
 import { registerNoteResources } from "./resources.ts";
 import { registerNoteTools } from "./notes.ts";
+import { createAuth } from "./auth.ts";
+import { authPage } from "./pages.ts";
 
 // Called for every request, so no request ever shares a server with another.
 function createServer(): McpServer {
@@ -19,5 +21,19 @@ function createServer(): McpServer {
 const handler = createMcpHandler(createServer, { route: "/mcp" });
 
 export default {
-  fetch: (request, env, ctx) => handler(request, env, ctx),
+  async fetch(request, env, ctx): Promise<Response> {
+    const { pathname } = new URL(request.url);
+
+    // Better Auth owns its API (/api/auth/*) and the discovery documents clients look for
+    // (/.well-known/*: the authorization server and the protected resource).
+    if (pathname.startsWith("/api/auth/") || pathname.startsWith("/.well-known/")) {
+      return createAuth(env).handler(request);
+    }
+    // The sign-in, company and consent pages of the OAuth flow.
+    const page = authPage(pathname);
+    if (page) return page;
+
+    // TODO(step 04, instruction 5): require a valid token here. /mcp is open until then.
+    return handler(request, env, ctx);
+  },
 } satisfies ExportedHandler<Env>;
