@@ -104,8 +104,10 @@ Neither client used Dynamic Client Registration. It is switched on only as the f
 I looked at token validation, redirect URIs, secret handling, CORS and the CIMD fetcher. Results.
 All fixes in this table are deployed (two redeploys, both without the secrets file). After the last
 one, `cf workers secrets list` still showed `BETTER_AUTH_SECRET` bound, `/mcp` answered 401 with
-`resource_metadata`, and the user and company counts were unchanged. I have not yet seen a new
-token issued after a redeploy, so I kept the secrets file until I have.
+`resource_metadata`, and the user and company counts were unchanged. A fresh sign-in at
+17:32 UTC on 15 December, after both redeploys that had no secrets file (16:17 and 17:21), produced a
+new refresh token. Issuing it meant unlocking the one signing key (created at 09:52 by the first
+deploy) with `BETTER_AUTH_SECRET`, so the secret survives a redeploy and still works.
 
 | Area | What I found | What I did |
 | --- | --- | --- |
