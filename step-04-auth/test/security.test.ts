@@ -2,7 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createAuth, ORG_CLAIM } from "../src/auth.ts";
 import { fetchClientMetadataResource } from "../src/cimd-fetch.ts";
-import { applyMigration, connect, mcpRequest, type Connection } from "./helpers.ts";
+import { applyMigration, Browser, connect, mcpRequest, type Connection } from "./helpers.ts";
 
 const ORIGIN = env.BETTER_AUTH_URL;
 const RESOURCE = `${ORIGIN}/mcp`;
@@ -331,6 +331,31 @@ describe("cross-site requests and cookies", () => {
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/Secure/i);
     expect(cookie).toMatch(/SameSite=(Lax|Strict)/i);
+  });
+});
+
+describe("the consent page's lookup of the app's name", () => {
+  it("returns the app's own name to a signed-in user, and only the public fields", async () => {
+    const client = (await (await register(["https://client.example/cb"])).json()) as { client_id: string };
+    const browser = new Browser();
+    await browser.send("POST", "/api/auth/sign-in/email", { email: "alice@example.com", password: "correct-horse-battery" });
+    const found = await browser.send("GET", `/api/auth/oauth2/public-client?client_id=${encodeURIComponent(client.client_id)}`);
+    expect(found.status).toBe(200);
+    expect(found.body.client_name).toBe("vitest");
+    expect(found.body).not.toHaveProperty("client_secret");
+  });
+
+  it("answers 404 for an app that does not exist, so the page falls back to the raw address", async () => {
+    const browser = new Browser();
+    await browser.send("POST", "/api/auth/sign-in/email", { email: "alice@example.com", password: "correct-horse-battery" });
+    const missing = await browser.send("GET", "/api/auth/oauth2/public-client?client_id=nobody");
+    expect(missing.status).toBe(404);
+  });
+
+  it("refuses to look anything up for someone who is not signed in", async () => {
+    const response = await send("/api/auth/oauth2/public-client?client_id=nobody");
+    expect(response.status).toBeGreaterThanOrEqual(401);
+    expect(response.status).toBeLessThan(500);
   });
 });
 

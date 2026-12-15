@@ -37,6 +37,20 @@ type HookApi = {
   }): Promise<unknown>;
 };
 
+// Every user gets a company of their own, named after them. The name is shown to other people in
+// the company, so an email address (which an app or a blank form field can pass in as the name) is
+// never used for it.
+async function createPersonalCompany(api: HookApi, user: { id: string; name?: string | null }) {
+  const person = user.name && !user.name.includes("@") ? user.name : undefined;
+  await api.createOrganization({
+    body: {
+      name: person ? `${person}'s company` : "My company",
+      slug: `personal-${user.id.toLowerCase()}`,
+      userId: user.id,
+    },
+  });
+}
+
 export function createAuth(env: AuthEnv) {
   let api: HookApi;
   const auth = betterAuth({
@@ -69,8 +83,14 @@ export function createAuth(env: AuthEnv) {
         // After sign-in and before consent, the user picks which company this connection is for.
         postLogin: {
           page: SELECT_COMPANY_PATH,
-          shouldRedirect: async ({ session, headers, isContinuation }) => {
-            const companies = await api.listOrganizations({ headers });
+          shouldRedirect: async ({ user, session, headers, isContinuation }) => {
+            let companies = await api.listOrganizations({ headers });
+            // The company made at sign-up can fail once (it runs in a hook). Without this, that user
+            // would reach the company picker with nothing to pick, on every connection, for good.
+            if (companies.length === 0) {
+              await createPersonalCompany(api, user);
+              companies = await api.listOrganizations({ headers });
+            }
             // No valid active company yet: the user must pick one.
             const active = session.activeOrganizationId;
             if (!companies.some((c) => c.id === active)) return true;
@@ -105,15 +125,7 @@ export function createAuth(env: AuthEnv) {
       user: {
         create: {
           // A first sign-in creates the user's personal company, so every user always has one.
-          after: async (user) => {
-            await api.createOrganization({
-              body: {
-                name: `${user.name || user.email}'s company`,
-                slug: `personal-${user.id.toLowerCase()}`,
-                userId: user.id,
-              },
-            });
-          },
+          after: (user) => createPersonalCompany(api, user),
         },
       },
     },

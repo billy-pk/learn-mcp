@@ -20,7 +20,7 @@ export async function applyMigration(): Promise<void> {
 type Reply = { status: number; headers: Headers; body: any };
 
 // A tiny stand-in for a browser: it keeps the session cookie between requests.
-class Browser {
+export class Browser {
   private cookies = new Map<string, string>();
 
   async send(method: string, path: string, body?: unknown, form?: URLSearchParams): Promise<Reply> {

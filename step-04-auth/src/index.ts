@@ -24,6 +24,33 @@ function createServer(): McpServer {
 // that reach clients holding a subscriptions/listen stream open.
 const handler = createMcpHandler(createServer, { route: "/mcp" });
 
+// /mcp: a valid token, then a current membership, then the MCP handler with the identity attached.
+async function handleMcp(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  // requireMcpAuth checks the token's signature, issuer, audience (this server's /mcp URL)
+  // and expiry. With no valid token it answers 401 plus a WWW-Authenticate header pointing
+  // at our discovery document, which is what makes Claude and ChatGPT start the sign-in.
+  return requireMcpAuth(
+    createAuth(env),
+    async (verified, claims) => {
+      // The token is valid. Now check this user still belongs to the company they chose.
+      const identity = await resolveIdentity(env.DB, claims);
+      if (!identity) {
+        return Response.json(
+          {
+            error: "forbidden",
+            error_description:
+              "You are not a member of the company chosen for this connection. Reconnect and choose a company.",
+          },
+          { status: 403 },
+        );
+      }
+      // Tools read identity with currentIdentity(); it is gone when the request ends.
+      return runAs(identity, () => handler(verified, env, ctx));
+    },
+    { resource: mcpResource(env) },
+  )(request);
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
@@ -37,28 +64,7 @@ export default {
     const page = authPage(pathname);
     if (page) return page;
 
-    if (pathname === "/mcp") {
-      // requireMcpAuth checks the token's signature, issuer, audience (this server's /mcp URL)
-      // and expiry. With no valid token it answers 401 plus a WWW-Authenticate header pointing
-      // at our discovery document, which is what makes Claude and ChatGPT start the sign-in.
-      return requireMcpAuth(
-        createAuth(env),
-        async (verified, claims) => {
-          // The token is valid. Now check this user still belongs to the company they chose.
-          const identity = await resolveIdentity(env.DB, claims);
-          if (!identity) {
-            return Response.json(
-              { error: "forbidden", error_description: "You are not a member of the company chosen for this connection. Reconnect and choose a company." },
-              { status: 403 },
-            );
-          }
-          // Tools read identity with currentIdentity(); it is gone when the request ends.
-          return runAs(identity, () => handler(verified, env, ctx));
-        },
-        { resource: mcpResource(env) },
-      )(request);
-    }
-
+    if (pathname === "/mcp") return handleMcp(request, env, ctx);
     return new Response("Not found", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;

@@ -61,7 +61,7 @@ const signIn = () =>
   async function go(kind) {
     const email = $('email').value, password = $('password').value;
     try {
-      if (kind === 'up') await call('/sign-up/email', { email, password, name: $('name').value || email });
+      if (kind === 'up') await call('/sign-up/email', { email, password, name: $('name').value || email.split('@')[0] });
       else await call('/sign-in/email', { email, password });
       await resume(kind === 'up' ? { created: true } : {});
     } catch (e) { fail(e.message); }

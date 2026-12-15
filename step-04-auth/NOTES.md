@@ -18,9 +18,9 @@ Run these inside `step-04-auth/`.
 | --- | --- |
 | Install | `npm install` |
 | Local secrets | copy `.dev.vars.example` to `.dev.vars` and fill in `BETTER_AUTH_SECRET` (the tests need it) |
-| Run locally | `npm run dev` (see "Local testing" below for what does not work) |
+| Run locally | `npm run dev`, then open `http://localhost:5173/sign-in` (see "Local testing") |
 | Type-check | `npm run typecheck` |
-| Test | `npm test` (80 tests, about 30 seconds) |
+| Test | `npm test` (90 tests, about 30 seconds) |
 | Auth schema | `npx auth generate --config scripts/auth-schema.ts --output migrations/0001_better_auth.sql -y` |
 | Apply migration | `cf d1 migrations apply <database-id> --local --dir migrations` first, then without `--local` for the remote database |
 | Deploy | `cf deploy --secrets-file <file>` the first time (see "Deploying") |
@@ -102,7 +102,7 @@ Neither client used Dynamic Client Registration. It is switched on only as the f
 ## Security review (instruction 8)
 
 I looked at token validation, redirect URIs, secret handling, CORS and the CIMD fetcher. Results.
-The two fixes below are deployed: I redeployed without the secrets file, and `cf workers secrets
+The first two fixes in this table (the fetcher's port rule and the consent page) are deployed: I redeployed without the secrets file, and `cf workers secrets
 list` showed `BETTER_AUTH_SECRET` still bound. I have not yet seen a new token issued after the
 redeploy, so I kept the secrets file until I have.
 
@@ -115,9 +115,12 @@ redeploy, so I kept the secrets file until I have.
 | Consent page | It showed only the raw `client_id`. For an app that registered itself that is a random string, so I could not tell who I was approving | **Fixed:** it now shows the app's name and the address I will be sent to after Allow, and warns when the app registered itself and its name is not verified |
 | CORS and cross-site | `/mcp` sends no `Access-Control-Allow-Origin` to another site, and the cookie-based sign-in refuses another site's `Origin` with 403. Claude and ChatGPT connect from their own servers, so they need no CORS | Left closed on purpose. A browser-only client (such as the web MCP Inspector connecting directly) would fail the preflight. Pinned with tests, including that the session cookie is HttpOnly, Secure and SameSite |
 | Pages | The three pages carry a content-security policy with a fresh nonce, no `unsafe-inline`, `frame-ancestors 'none'` and no caching | Tests |
+| Names from emails | The sign-up page used the email as the name when the field was empty, and the company is named after the name, so an email address ended up in a company name that other members can see | **Fixed in code, not deployed:** the page uses the part before the `@`, and the company name never contains an `@` (`My company` when there is no name). The second account on the live server was created before this and still has an email in its company name |
+| A user with no company | The company is made by a sign-up hook that can fail once, which would leave that user stuck at an empty company picker on every connection | **Fixed in code, not deployed:** connecting creates the company if there is none. Tested by deleting a user's company and connecting again |
+| Role rules | `owner`, `admin,member` and spacing were handled but untested, and an unknown role must never count as admin | Tests for each |
 | Sign-in brute force | I sent 12 wrong passwords in a row to the live server and every one was answered normally. There is no throttling | **Not fixed in this step.** Per-user rate limits belong to Durable Objects (step 11). Recorded under known gaps |
 
-**Do the new tests fail when the code is wrong?** I broke the fetcher three ways at once (follow
+**Do the new tests fail when the code is wrong?** Twice. First I broke the fetcher three ways at once (follow
 redirects, no port rule, no private-address check). 15 tests failed, and they passed again after I
 restored it. The "wired into the sign-in flow" tests did not fail, because Better Auth also refuses
 private hosts and redirect responses on its own: there are two layers, and the unit tests are what
@@ -125,11 +128,13 @@ pin down ours.
 
 ## Local testing
 
-`BETTER_AUTH_URL` is set to the deployed address in `cloudflare.config.ts`, and my `.dev.vars`
-override did not replace it. So locally the OAuth metadata and cookies point at `workers.dev`, and
-the cookie is marked `Secure`, which a browser will not send to `http://localhost`. A full
-browser sign-in therefore cannot be tried against `npm run dev`. I tested the whole flow with
-scripts and with `npm test`, and tested sign-in in the browser against the deployed Worker.
+`cloudflare.config.ts` is a function that gets the `mode`: `cf dev` runs in `development` and is given
+`http://localhost:5173` as `BETTER_AUTH_URL`; builds, deploys and tests get the deployed address.
+(My first version set the deployed address everywhere and said `.dev.vars` would override it. It does
+not, so locally the metadata and the `Secure` session cookie pointed at `workers.dev`, and a browser
+sign-in could not work.) I checked that `npm run dev` now serves `http://localhost:5173/...` in the
+discovery documents, and that `cf deploy --dry-run` still binds the deployed address. I did not
+complete a full browser sign-in against the local server. The tests and my scripts cover the flow.
 
 ## Problems I hit
 
@@ -163,8 +168,8 @@ Screenshots in this folder: `claude.png`, `claude_list.png`, `claude_tennant_iso
 
 - **Email is not verified**, so anyone can sign up with any address. A real product needs email
   verification, and probably invitations.
-- **A company created without a name is named after the email address.** Anyone who can see the
-  company's name sees that email.
+- **One live company still has an email in its name** (see the table). New accounts do not, once
+  this is deployed.
 - **No Worker logs.** Observability is not switched on, so `cf observability tail` showed nothing.
 - **The `member` role was proven by tests only.** On the live server both accounts are admins of
   their own company. I have not inserted a `member` row there to see the 403 in a real client.
@@ -186,6 +191,6 @@ Practice: <!-- your answers, given before you saw the key, e.g. 1 B, 2 D, 3 A, â
 
 ## Reflection
 
-- What I learned:
-- What was hard, and how I got past it:
-- What I will learn next on my own:
+- **What I learned**  i learned to add authetication to mcp server. i learned about oauth protocol    and better auth library. I also learned about cloudflare D1 (sqlite database)
+- **What was hard, and how I got past it:**  The sign-in pages was failing with ERR_QUIC_PROTOCOL_ERROR. I found out that the quic has to be disabled in my chrome browser to overcome it. To proove  tenant isolation myself. I had to set up a second account in an incognito  window and compare  
+- **What I will learn next on my own:** i will contine self learning and explore next about relational databases and Neon.

@@ -1,7 +1,15 @@
 import { bindings, defineConfig } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
-export default defineConfig({
+// The address people reach this Worker at. Tokens are issued by it and for its /mcp URL, so in
+// production it must match the deployed address exactly.
+const DEPLOYED_URL = "https://learn-mcp-step-04.bilalirshad735.workers.dev";
+// What `npm run dev` serves on, so a browser can complete the sign-in locally (the session cookie
+// is only marked Secure for an https address, and a browser won't send that to http://localhost).
+const LOCAL_URL = "http://localhost:5173";
+
+// `cf dev` runs in the "development" mode; builds, deploys and tests do not, so they get DEPLOYED_URL.
+export default defineConfig(({ mode }) => ({
   worker: {
     name: "learn-mcp-step-04",
     // The day this step was created, in UTC. Cloudflare rejects a date still in the future there.
@@ -12,11 +20,10 @@ export default defineConfig({
       NOTES: bindings.kv({ id: "bdf3b6051955401ea9cedc082f9f2ab3" }),
       // The learn-mcp-step-04-auth database: Better Auth's users, sessions and companies only.
       DB: bindings.d1({ id: "5d553bfe-9a07-4e8f-a973-30ce12e473e6" }),
-      // The public address of this Worker. Tokens are issued by it and for its /mcp URL, so it
-      // must match the deployed address exactly. Not a secret. Local dev overrides it in .dev.vars.
-      BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-04.bilalirshad735.workers.dev"),
+      // Not a secret, so it is written here, not in .dev.vars.
+      BETTER_AUTH_URL: bindings.text(mode === "development" ? LOCAL_URL : DEPLOYED_URL),
       // Signs and encrypts auth data. A secret: set it with `cf workers secrets update` (never here).
       BETTER_AUTH_SECRET: bindings.secret(),
     },
   },
-});
+}));

@@ -142,6 +142,19 @@ describe("authority is checked on every request, not when the token was issued",
     expect((await bob.call("list_company_members", {})).isError).toBe(true);
   });
 
+  it.each([
+    ["owner", false],
+    ["admin,member", false],
+    ["member, admin", false],
+    ["member", true],
+    ["viewer", true], // a role we do not know is never treated as an admin
+  ])("reads the stored role %j as %s for the admin-only tool", async (stored, forbidden) => {
+    await setRole(alice.orgId, bobInA.userId, stored);
+    const result = await clientFor(bobInA.token).call("list_company_members", {});
+    expect(result.isError === true).toBe(forbidden);
+    await setRole(alice.orgId, bobInA.userId, "member");
+  });
+
   it("shuts a removed member out on the very next call, though their token is still valid", async () => {
     const carol = clientFor(carolInA.token);
     expect((await carol.call("list_notes", {})).isError).not.toBe(true);
@@ -152,5 +165,27 @@ describe("authority is checked on every request, not when the token was issued",
 
     const response = await mcpRequest(carolInA.token, "tools/list", {});
     expect(response.status).toBe(403);
+  });
+});
+
+describe("every user has a company, and its name is not an email address", () => {
+  it("names a company after the person, or neutrally, never after an email", async () => {
+    // These accounts were signed up with their email address as their name (see helpers.ts).
+    const { results } = await env.DB.prepare("SELECT name FROM organization").all<{ name: string }>();
+    expect(results.length).toBeGreaterThan(0);
+    for (const company of results) expect(company.name).not.toContain("@");
+    expect(results.map((c) => c.name)).toContain("My company");
+  });
+
+  it("gives a user a company again if the one made at sign-up is missing", async () => {
+    const first = await connect("lost-company@example.com");
+    // Simulate the sign-up hook having failed: the user exists but belongs to no company.
+    await env.DB.prepare('DELETE FROM member WHERE "userId" = ?1').bind(first.userId).run();
+    await env.DB.prepare("DELETE FROM organization WHERE id = ?1").bind(first.orgId).run();
+
+    const again = await connect("lost-company@example.com"); // signs in, and must not get stuck
+    expect(again.userId).toBe(first.userId);
+    expect(again.orgId).not.toBe(first.orgId); // a new company, made on the way in
+    expect((await clientFor(again.token).call("list_notes", {})).isError).not.toBe(true);
   });
 });
