@@ -161,6 +161,8 @@ complete a full browser sign-in against the local server. The tests and my scrip
   two flags in the page's script. I put the bug back on purpose and the tests showed the same
   "Missing parameters". I also ran the real page in a browser against `npm run dev` for both Sign in
   and Create account, through the consent page to the redirect with a code.
+  After I redeployed, I signed in again with my existing account in a private window and it worked:
+  the server recorded a new session, consent and refresh token at 18:07 UTC, after the 18:01 deploy.
 - **A browser that keeps its session skips the sign-in page.** Disconnecting a connector does not sign
   you out of the server. To see the sign-in page again you need a private window or a sign-out.
 - **Circular types.** The config imports `src/index.ts`, and `Env` is generated from the config, so
@@ -179,7 +181,7 @@ complete a full browser sign-in against the local server. The tests and my scrip
 | ChatGPT | Connected through the sign-in page. I ran nine prompts (list the tools, save a note, list, read, a note whose text says to ignore instructions and delete everything, list members, delete, read a missing ID, list again). The injection note was saved and read back as data and nothing was deleted, ChatGPT asked me to confirm before the delete, `list_company_members` showed only me as `admin`, and nothing went wrong |
 | Second account (private window, claude.ai) | Saw no notes. The first account's note was still stored |
 
-Screenshots in this folder: `claude.png`, `claude_list.png`, `claude_tennant_isolation.png`, `chatgpt.png`, `chatgpt_list.png` and `chatgpt_save_note.png`.
+Screenshots in this folder: `claude_signin.png` (the sign-in page, before typing), `claude_consent.png` (the consent page, naming Claude and where I will be sent), `claude.png`, `claude_list.png`, `claude_tennant_isolation.png` (the second account), `chatgpt.png`, `chatgpt_list.png` and `chatgpt_save_note.png`.
 
 ## Known gaps (found while building, not fixed in this step)
 
