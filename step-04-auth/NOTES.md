@@ -1,0 +1,191 @@
+# Step 04 notes: Auth with Better Auth and Cloudflare D1
+
+Live MCP URL: https://learn-mcp-step-04.bilalirshad735.workers.dev/mcp
+Route: <!-- keep one: Semester edition / On my own / FDE Hackathon -->
+Hours: <!-- in class ___ · at home ___ · total ___ -->
+Defence video: <!-- add the link after you record it -->
+
+The step 03 notes server, now behind sign-in. Every user belongs to a company with a role
+(`member` or `admin`), a first sign-in creates a personal company, and notes are stored in Workers
+KV under the company and the owner (`org:<orgId>:user:<userId>:note:<noteId>`). A new admin-only
+tool, `list_company_members`, shows a role check at work. Business data is still made-up notes.
+
+## Run, test and deploy
+
+Run these inside `step-04-auth/`.
+
+| Task | Command |
+| --- | --- |
+| Install | `npm install` |
+| Local secrets | copy `.dev.vars.example` to `.dev.vars` and fill in `BETTER_AUTH_SECRET` (the tests need it) |
+| Run locally | `npm run dev` (see "Local testing" below for what does not work) |
+| Type-check | `npm run typecheck` |
+| Test | `npm test` (80 tests, about 30 seconds) |
+| Auth schema | `npx auth generate --config scripts/auth-schema.ts --output migrations/0001_better_auth.sql -y` |
+| Apply migration | `cf d1 migrations apply <database-id> --local --dir migrations` first, then without `--local` for the remote database |
+| Deploy | `cf deploy --secrets-file <file>` the first time (see "Deploying") |
+
+## How sign-in works here
+
+1. A client calls `/mcp` with no token and gets `401` plus a `WWW-Authenticate` header that points
+   at `/.well-known/oauth-protected-resource/mcp`.
+2. That document names our authorization server (`/api/auth`). The client reads its metadata,
+   identifies itself, and sends the user to `/sign-in`.
+3. The user signs in (email and password), `/select-company` picks the company (skipped when
+   there is only one), and `/consent` asks them to allow access.
+4. The client swaps the code for a signed access token (a JWT). Its `aud` is this server's `/mcp`
+   URL, its `sub` is the user, and a namespaced claim carries the chosen company.
+5. On every `/mcp` call, `requireMcpAuth` checks the signature, issuer, audience and expiry. Then
+   our code looks up the user's role in the `member` table, so the role is never taken from the
+   token. The identity (`userId`, `orgId`, `role`) is available to tools through
+   `currentIdentity()` and nowhere else.
+
+Better Auth pieces: `jwt()` signs the tokens, `mcp()` is the OAuth server (so no separate
+`oauthProvider()`), `cimd()` handles Client ID Metadata Documents, and `organization()` provides
+companies and roles. D1 holds the auth tables only.
+
+## Which registration route each client used
+
+| Client | Route | How I know |
+| --- | --- | --- |
+| claude.ai | **CIMD**: its `client_id` is the URL `https://claude.ai/oauth/mcp-oauth-client-metadata` | the failed browser URL showed it, and the remote `oauthClient` table holds a row with that `clientId` named `Claude` |
+| ChatGPT | **CIMD**: its `client_id` is the URL `https://chatgpt.com/oauth/client.json`. It proves itself at the token step with a signed assertion (`private_key_jwt`), and its redirect is `https://chatgpt.com/connector_platform_oauth_redirect` | the remote `oauthClient` table holds a row with that `clientId` named `ChatGPT` |
+
+Neither client used Dynamic Client Registration. It is switched on only as the fallback the spec still allows, so it could be switched off.
+
+## Tenant isolation: what I checked, and how
+
+- **No tool takes a company or user.** `list_notes`, `get_note`, `create_note`, `delete_note` and
+  `list_company_members` take no org or user fields (a test checks every tool's input names). The
+  company comes from the signed token, the role from the database, both inside
+  `currentIdentity()`.
+- **The key names show it.** Step 03 stored `note:<id>` in one shared pile. Step 04 stores
+  `org:<orgId>:user:<userId>:note:<id>`, built only from the verified identity.
+- **Without signing in:** I asked step 03 and step 04 for `list_notes` with no token. Step 03
+  answered with a note title (HTTP 200). Step 04 answered `401 missing authorization header`.
+- **A second account on the live server.** I removed the first connector, then connected a second
+  account (a different email, in a private window). Its `list_notes` showed no notes, while the
+  first account's note was still stored. A read-only look at the remote database afterwards showed
+  2 users, 2 companies, 2 memberships (both `admin` of their own company), and one note key,
+  under the first account's prefix only.
+- **Automated tests** (`test/isolation.test.ts`, run in the Workers runtime with real tokens from
+  the real OAuth flow):
+  - 401 with no token and with a bad token
+  - a user in another company cannot read, list, delete or attach someone's note
+  - two users in the same company cannot see each other's notes
+  - the same person gets separate notes in each company they belong to
+  - a member gets a 403-style error from `list_company_members`; an admin sees only their own company
+  - a promotion, a demotion and a removal each take effect on the very next call with the same token
+- **Do the tests fail when the code is wrong?** I broke the code on purpose twice (dropped the
+  user from the note key, then removed the admin check). Three tests failed, and passed again after
+  I restored it.
+
+## My decisions (check each one and change what you disagree with)
+
+- **Email and password** for sign-in, because it needs no extra account. Email is not verified.
+- **Our own CIMD fetcher** (`src/cimd-fetch.ts`). Better Auth's ready-made one uses `node:dns` and
+  `node:https`, which a Worker does not have. Ours accepts only public HTTPS hosts, never follows a
+  redirect, and limits time (5 s) and size (64 KB). I did not write tests for it yet. Instruction 8
+  covers that.
+- **The role is read from the database on every request**, not from the token, so a removal or a
+  demotion takes effect on the next call even though the token is still valid.
+- **The creator of a company is an `admin`** (`creatorRole: "admin"`), so only two roles are used.
+- **The company comes from the token**, chosen on `/select-company` when the user connects. There
+  is no tool to switch company.
+- **`/token` is disabled**, so a session token cannot be used as an access token.
+- **Identity travels with `AsyncLocalStorage`** (`src/identity.ts`), because the MCP handler builds
+  a new server for every request. If no identity is set, `currentIdentity()` throws.
+- **Deploy with `--secrets-file`.** `cf workers secrets update` needs an existing Worker, which did
+  not exist yet, and I did not want to deploy without a secret. I created the file myself in my
+  home folder, outside the repo, so the value never went through a chat.
+
+## Security review (instruction 8)
+
+I looked at token validation, redirect URIs, secret handling, CORS and the CIMD fetcher. Results.
+The two fixes below are deployed: I redeployed without the secrets file, and `cf workers secrets
+list` showed `BETTER_AUTH_SECRET` still bound. I have not yet seen a new token issued after the
+redeploy, so I kept the secrets file until I have.
+
+| Area | What I found | What I did |
+| --- | --- | --- |
+| Secrets | Only a placeholder is tracked (`.dev.vars.example`). `.dev.vars` is git-ignored and was never in history. Nothing in `src/` logs. | Nothing to fix |
+| Token validation | The library checks signature, issuer, audience and expiry, but I had not shown it rejects bad tokens | Tests (`test/security.test.ts`) mint tokens with our real signing key and change one claim at a time: wrong audience, wrong issuer, expired, no `azp`, unsigned (`alg: none`), signed with another key but our key ID, altered after signing. All answer 401. A token with no company, or a company the user is not in, answers 403. A correct token answers 200 first, so the rejections mean something |
+| Redirect URIs | Registration refuses `http` on a public host, and `javascript:`, `data:` and `ftp:`. I had not shown that a wrong redirect is refused at authorize | Tests: a redirect the client did not register is refused and nothing is sent to it; an unknown `client_id` is refused |
+| CIMD fetcher | It refuses redirects and private hosts by design, but had no tests, and allowed any port | **Fixed:** only port 443. Tests: 301, 302, 303, 307 and 308 are handed back without being followed (only one request is made, with `redirect: "manual"`); 304 passes through; `http`, credentials in the URL, other ports, `localhost`, `127.0.0.1`, `10.x`, `192.168.x`, `169.254.169.254`, `[::1]`, `[::ffff:127.0.0.1]` and `metadata.google.internal` are refused before any request; documents over 64 KB are refused whether or not they announce their size |
+| Consent page | It showed only the raw `client_id`. For an app that registered itself that is a random string, so I could not tell who I was approving | **Fixed:** it now shows the app's name and the address I will be sent to after Allow, and warns when the app registered itself and its name is not verified |
+| CORS and cross-site | `/mcp` sends no `Access-Control-Allow-Origin` to another site, and the cookie-based sign-in refuses another site's `Origin` with 403. Claude and ChatGPT connect from their own servers, so they need no CORS | Left closed on purpose. A browser-only client (such as the web MCP Inspector connecting directly) would fail the preflight. Pinned with tests, including that the session cookie is HttpOnly, Secure and SameSite |
+| Pages | The three pages carry a content-security policy with a fresh nonce, no `unsafe-inline`, `frame-ancestors 'none'` and no caching | Tests |
+| Sign-in brute force | I sent 12 wrong passwords in a row to the live server and every one was answered normally. There is no throttling | **Not fixed in this step.** Per-user rate limits belong to Durable Objects (step 11). Recorded under known gaps |
+
+**Do the new tests fail when the code is wrong?** I broke the fetcher three ways at once (follow
+redirects, no port rule, no private-address check). 15 tests failed, and they passed again after I
+restored it. The "wired into the sign-in flow" tests did not fail, because Better Auth also refuses
+private hosts and redirect responses on its own: there are two layers, and the unit tests are what
+pin down ours.
+
+## Local testing
+
+`BETTER_AUTH_URL` is set to the deployed address in `cloudflare.config.ts`, and my `.dev.vars`
+override did not replace it. So locally the OAuth metadata and cookies point at `workers.dev`, and
+the cookie is marked `Secure`, which a browser will not send to `http://localhost`. A full
+browser sign-in therefore cannot be tried against `npm run dev`. I tested the whole flow with
+scripts and with `npm test`, and tested sign-in in the browser against the deployed Worker.
+
+## Problems I hit
+
+- **`ERR_QUIC_PROTOCOL_ERROR`** on the first sign-in page. The server answered correctly over
+  HTTP/2 (`302` to `/sign-in`, then `200`), so it was the connection from my browser to
+  `workers.dev`. Disabling QUIC in the browser (`chrome://flags/#enable-quic`) fixed it.
+- **"Failed to fetch" on Create account, then "This site can't be reached" and "connection was
+  reset"** later, in a private window. The server answered every time I checked it, no account had
+  been created (the database had no users), and the same pages loaded again without any change from
+  me. I believe it was an unstable route between my network and Cloudflare, but I could not prove it.
+  Retrying worked.
+- **Circular types.** The config imports `src/index.ts`, and `Env` is generated from the config, so
+  code that took its types from `Env` made TypeScript lose them. I gave `createAuth` its own small
+  `AuthEnv` type and annotated the `fetch` return type.
+- **A slow first test run.** With Better Auth bundled, the first test run timed out once. I raised
+  the Vitest test and hook timeouts to 60 seconds.
+- **The `cf d1 migrations apply` flag.** There is no `--remote` flag; the remote database is the
+  default, and `--local` is what avoids it.
+
+## Testing in clients
+
+| Client | Result |
+| --- | --- |
+| claude.ai | Connected through the sign-in page (create account, then Allow). `create_note`, `list_notes` and `list_company_members` all worked: the note was saved and listed, and the member list showed only me as `admin` |
+| ChatGPT | Connected through the sign-in page. I ran nine prompts (list the tools, save a note, list, read, a note whose text says to ignore instructions and delete everything, list members, delete, read a missing ID, list again). The injection note was saved and read back as data and nothing was deleted, ChatGPT asked me to confirm before the delete, `list_company_members` showed only me as `admin`, and nothing went wrong |
+| Second account (private window, claude.ai) | Saw no notes. The first account's note was still stored |
+
+Screenshots in this folder: `claude.png`, `claude_list.png`, `claude_tennant_isolation.png`, `chatgpt.png`, `chatgpt_list.png` and `chatgpt_save_note.png`.
+
+## Known gaps (found while building, not fixed in this step)
+
+- **Email is not verified**, so anyone can sign up with any address. A real product needs email
+  verification, and probably invitations.
+- **A company created without a name is named after the email address.** Anyone who can see the
+  company's name sees that email.
+- **No Worker logs.** Observability is not switched on, so `cf observability tail` showed nothing.
+- **The `member` role was proven by tests only.** On the live server both accounts are admins of
+  their own company. I have not inserted a `member` row there to see the 403 in a real client.
+- **No sign-in throttling.** Wrong passwords are never slowed down or blocked. Rate limits per user
+  are planned with Durable Objects in step 11.
+- **Open client registration.** Dynamic Client Registration is on, so anyone can register an app
+  with their own name and redirect address. The consent page now warns about such apps. Claude and
+  ChatGPT both use CIMD and neither used it, so the fallback could be switched off.
+- **No tool-specific scope.** Any valid token for this server can call every tool. Claude asks only
+  for the scopes the server advertises, so I did not add a custom one without testing it with the
+  clients.
+- **Browser-only MCP clients cannot connect** because CORS is closed on purpose.
+- **The CIMD fetcher cannot pin the connection to an address it checked** (the Node version can).
+  I rely on Cloudflare not letting a Worker connect to private addresses. I did not test that.
+
+## Practice
+
+Practice: <!-- your answers, given before you saw the key, e.g. 1 B, 2 D, 3 A, … -->
+
+## Reflection
+
+- What I learned:
+- What was hard, and how I got past it:
+- What I will learn next on my own:
