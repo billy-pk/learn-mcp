@@ -64,8 +64,7 @@ export async function allSummaries(): Promise<Summary[]> {
   return summaries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-// onNotesChanged runs after a note is created or deleted, so the server can tell clients the list changed.
-export function registerNoteTools(server: McpServer, onNotesChanged: () => void): void {
+export function registerNoteTools(server: McpServer): void {
   server.registerTool(
     "list_notes",
     {
@@ -165,7 +164,6 @@ export function registerNoteTools(server: McpServer, onNotesChanged: () => void)
       };
       const metadata: Summary = summary.parse(created);
       await env.NOTES.put(keyPrefix() + created.id, JSON.stringify(created), { metadata });
-      onNotesChanged();
       return {
         content: [{ type: "text", text: `Saved note "${created.title}" (ID ${created.id}).` }],
         structuredContent: { note: created },
@@ -193,7 +191,6 @@ export function registerNoteTools(server: McpServer, onNotesChanged: () => void)
       const found = await readNote(id);
       if (!found) return notFound(id);
       await env.NOTES.delete(keyPrefix() + id);
-      onNotesChanged();
       return {
         content: [{ type: "text", text: `Deleted note "${found.title}".` }],
         structuredContent: { id, title: found.title, deleted: true as const },

@@ -1,8 +1,8 @@
 # Step 04 notes: Auth with Better Auth and Cloudflare D1
 
 Live MCP URL: https://learn-mcp-step-04.bilalirshad735.workers.dev/mcp
-Route: <!-- keep one: Semester edition / On my own / FDE Hackathon -->
-Hours: <!-- in class ___ · at home ___ · total ___ -->
+Route: FDE Hackathon
+Hours: in class 0 · at home 6 · total 6
 Defence video: <!-- add the link after you record it -->
 
 The step 03 notes server, now behind sign-in. Every user belongs to a company with a role
@@ -20,7 +20,7 @@ Run these inside `step-04-auth/`.
 | Local secrets | copy `.dev.vars.example` to `.dev.vars` and fill in `BETTER_AUTH_SECRET` (the tests need it) |
 | Run locally | `npm run dev`, then open `http://localhost:5173/sign-in` (see "Local testing") |
 | Type-check | `npm run typecheck` |
-| Test | `npm test` (93 tests, about 30 seconds) |
+| Test | `npm test` (101 tests, about 30 seconds) |
 | Auth schema | `npx auth generate --config scripts/auth-schema.ts --output migrations/0001_better_auth.sql -y` |
 | Apply migration | `cf d1 migrations apply <database-id> --local --dir migrations` first, then without `--local` for the remote database |
 | Deploy | `cf deploy --secrets-file <file>` the first time (see "Deploying") |
@@ -80,13 +80,13 @@ Neither client used Dynamic Client Registration. It is switched on only as the f
   user from the note key, then removed the admin check). Three tests failed, and passed again after
   I restored it.
 
-## My decisions (check each one and change what you disagree with)
+## My decisions 
 
 - **Email and password** for sign-in, because it needs no extra account. Email is not verified.
 - **Our own CIMD fetcher** (`src/cimd-fetch.ts`). Better Auth's ready-made one uses `node:dns` and
   `node:https`, which a Worker does not have. Ours accepts only public HTTPS hosts, never follows a
-  redirect, and limits time (5 s) and size (64 KB). I did not write tests for it yet. Instruction 8
-  covers that.
+  redirect, and limits time (5 s) and size (64 KB). Its tests are in
+  `test/security.test.ts` (see the security review).
 - **The role is read from the database on every request**, not from the token, so a removal or a
   demotion takes effect on the next call even though the token is still valid.
 - **The creator of a company is an `admin`** (`creatorRole: "admin"`), so only two roles are used.
@@ -102,8 +102,9 @@ Neither client used Dynamic Client Registration. It is switched on only as the f
 ## Security review (instruction 8)
 
 I looked at token validation, redirect URIs, secret handling, CORS and the CIMD fetcher. Results.
-All fixes in this table are deployed except the second half of the "user with no company" fix, which
-is **not deployed yet**. After the first two redeploys (both without the secrets file), `cf workers secrets list` still showed `BETTER_AUTH_SECRET` bound, `/mcp` answered 401 with
+All fixes in this table are deployed, except the four marked **not deployed yet** (added 17 December,
+in the review before the commit). The last deployed one, the second half of the "user with no company" fix,
+went live at 05:25 UTC on 16 December. After the first two redeploys (both without the secrets file), `cf workers secrets list` still showed `BETTER_AUTH_SECRET` bound, `/mcp` answered 401 with
 `resource_metadata`, and the user and company counts were unchanged. A fresh sign-in at
 17:32 UTC on 15 December, after both redeploys that had no secrets file (16:17 and 17:21), produced a
 new refresh token. Issuing it meant unlocking the one signing key (created at 09:52 by the first
@@ -119,9 +120,12 @@ deploy) with `BETTER_AUTH_SECRET`, so the secret survives a redeploy and still w
 | CORS and cross-site | `/mcp` sends no `Access-Control-Allow-Origin` to another site, and the cookie-based sign-in refuses another site's `Origin` with 403. Claude and ChatGPT connect from their own servers, so they need no CORS | Left closed on purpose. A browser-only client (such as the web MCP Inspector connecting directly) would fail the preflight. Pinned with tests, including that the session cookie is HttpOnly, Secure and SameSite |
 | Pages | The three pages carry a content-security policy with a fresh nonce, no `unsafe-inline`, `frame-ancestors 'none'` and no caching | Tests |
 | Names from emails | The sign-up page used the email as the name when the field was empty, and the company is named after the name, so an email address ended up in a company name that other members can see | **Fixed and deployed:** the page uses the part before the `@`, and the company name never contains an `@` (`My company` when there is no name). The second account on the live server was created before this and still has an email in its company name |
-| A user with no company | The company is made by a sign-up hook that can fail once, which would leave that user stuck at an empty company picker on every connection | **Fixed in two parts.** First (deployed): connecting creates the company if there is none. That missed a case: if sign-up saved the company but not the membership, the old company still held its unique slug, and sign-in failed with `ORGANIZATION_ALREADY_EXISTS`. Second (**not deployed yet**): the repair uses a new slug, so it always makes a new company. It never rejoins the old one, because that would let a removed user back in as an admin. Two tests cover this, and both failed before the fix. A half-made company stays behind as an empty row with no members |
+| A user with no company | The company is made by a sign-up hook that can fail once, which would leave that user stuck at an empty company picker on every connection | **Fixed in two parts.** First (deployed): connecting creates the company if there is none. That missed a case: if sign-up saved the company but not the membership, the old company still held its unique slug, and sign-in failed with `ORGANIZATION_ALREADY_EXISTS`. Second (deployed 16 December): the repair uses a new slug, so it always makes a new company. It never rejoins the old one, because that would let a removed user back in as an admin. Two tests cover this, and both failed before the fix. A half-made company stays behind as an empty row with no members |
 | Role rules | `owner`, `admin,member` and spacing were handled but untested, and an unknown role must never count as admin | Tests for each |
-| Sign-in brute force | I sent 12 wrong passwords in a row to the live server and every one was answered normally. There is no throttling | **Not fixed in this step.** Per-user rate limits belong to Durable Objects (step 11). Recorded under known gaps |
+| Sign-in brute force | I sent 12 wrong passwords in a row to the live server and every one was answered normally. There was no throttling | **Fixed, not deployed yet:** 10 sign-ins or sign-ups a minute from one address, then 429, with a Cloudflare rate limit binding (`SIGN_IN_LIMIT`). An IPv6 /64 block counts as one address. Tests |
+| "Notes changed" notification | `handler.notify` (from step 03) sends to every open `subscriptions/listen` stream. On the local dev server, a second user in another company was told each time the first saved a note. No note text was sent, only the fact that something changed | **Fixed, not deployed yet:** the server no longer offers or sends it (`listChanged: false`). It can come back when each user has their own channel (Durable Objects, step 11). Test |
+| Invitations | An account that never verified its address could accept an admin invitation sent to that address | **Fixed, not deployed yet:** `requireEmailVerificationOnInvitation: true`. Nothing verifies an email yet, so for now no invitation can be accepted. Test |
+| Names in the member list | People choose their own names, so a name could try to give an admin's assistant orders | **Fixed, not deployed yet:** the result labels names as data, as the notes tools already do. It also returns `nextOffset` now. Test |
 
 **Do the new tests fail when the code is wrong?** Twice. First I broke the fetcher three ways at once (follow
 redirects, no port rule, no private-address check). 15 tests failed, and they passed again after I
@@ -165,6 +169,10 @@ complete a full browser sign-in against the local server. The tests and my scrip
   the server recorded a new session, consent and refresh token at 18:07 UTC, after the 18:01 deploy.
 - **A browser that keeps its session skips the sign-in page.** Disconnecting a connector does not sign
   you out of the server. To see the sign-in page again you need a private window or a sign-out.
+- **`cf deploy` failed with `10013`, "An unknown error has occurred" (HTTP 500).** Three deploys in a row
+  failed this way on 15 December (18:24 to 18:28 UTC), while the build and `--dry-run` passed. The
+  previous version stayed live. The same code deployed without any change the next morning, so it was
+  a temporary Cloudflare problem.
 - **Circular types.** The config imports `src/index.ts`, and `Env` is generated from the config, so
   code that took its types from `Env` made TypeScript lose them. I gave `createAuth` its own small
   `AuthEnv` type and annotated the `fetch` return type.
@@ -187,12 +195,15 @@ Screenshots in this folder: `claude_signin.png` (the sign-in page, before typing
 
 - **Email is not verified**, so anyone can sign up with any address. A real product needs email
   verification, and probably invitations.
+- **Nobody can accept an invitation yet**, because that now needs a verified email and nothing here
+  verifies one. Add email verification before inviting real people.
+- **Clients are not told when the note list changes.** They have to list again.
 - **One live company still has an email in its name** (see the table). New accounts do not.
 - **No Worker logs.** Observability is not switched on, so `cf observability tail` showed nothing.
 - **The `member` role was proven by tests only.** On the live server both accounts are admins of
   their own company. I have not inserted a `member` row there to see the 403 in a real client.
-- **No sign-in throttling.** Wrong passwords are never slowed down or blocked. Rate limits per user
-  are planned with Durable Objects in step 11.
+- **Sign-in throttling is per address only.** Someone guessing one account's password from many
+  addresses is not slowed down, and Cloudflare counts separately in each of its locations.
 - **Open client registration.** Dynamic Client Registration is on, so anyone can register an app
   with their own name and redirect address. The consent page now warns about such apps. Claude and
   ChatGPT both use CIMD and neither used it, so the fallback could be switched off.
@@ -206,5 +217,5 @@ Screenshots in this folder: `claude_signin.png` (the sign-in page, before typing
 ## Reflection
 
 - **What I learned**  i learned to add authetication to mcp server. i learned about oauth protocol    and better auth library. I also learned about cloudflare D1 (sqlite database)
-- **What was hard, and how I got past it:**  The sign-in pages was failing with ERR_QUIC_PROTOCOL_ERROR. I found out that the quic has to be disabled in my chrome browser to overcome it. To proove  tenant isolation myself. I had to set up a second account in an incognito  window and compare  
+- **What was hard, and how I got past it:**  The sign-in pages was failing with ERR_QUIC_PROTOCOL_ERROR. I found out that the quic has to be disabled in my chrome browser to overcome it. To prove  tenant isolation myself. I had to set up a second account in an incognito  window and compare  
 - **What I will learn next on my own:** i will contine self learning and explore next about relational databases and Neon.

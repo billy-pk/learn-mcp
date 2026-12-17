@@ -2,5 +2,5 @@
 # its secret from `cf workers secrets update BETTER_AUTH_SECRET`.
 # Generate a value with: openssl rand -base64 32
 BETTER_AUTH_SECRET=replace-with-a-long-random-value
-# Local address of `npm run dev`, so tokens and redirects point at your machine.
-BETTER_AUTH_URL=http://localhost:5173
+# BETTER_AUTH_URL is not set here: cloudflare.config.ts picks the local or deployed address, and a
+# value in this file would not override it.

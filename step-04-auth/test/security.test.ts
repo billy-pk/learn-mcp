@@ -334,6 +334,42 @@ describe("cross-site requests and cookies", () => {
   });
 });
 
+describe("password guessing", () => {
+  const guess = (ip: string) =>
+    send("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", "CF-Connecting-IP": ip },
+      body: JSON.stringify({ email: "alice@example.com", password: "wrong-password" }),
+    });
+
+  it("stops answering one address after ten tries in a minute, without blocking others", async () => {
+    // 21 tries: even if the minute rolls over part-way, one of the two minutes sees more than ten.
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) statuses.push((await guess("203.0.113.7")).status);
+    expect(statuses[0]).toBe(401); // a wrong password is answered normally at first
+    expect(statuses).toContain(429);
+    expect((await guess("203.0.113.8")).status).toBe(401); // someone else can still sign in
+  });
+
+  it("counts a whole IPv6 /64 block as one address, so changing address inside it does not help", async () => {
+    const statuses: number[] = [];
+    for (let i = 1; i <= 21; i++) statuses.push((await guess(`2001:db8:1:2::${i}`)).status);
+    expect(statuses).toContain(429);
+  });
+
+  it.each(["/api/auth//sign-in/email", "/api/auth/sign-in%2Femail", "/api/auth/Sign-In/email"])(
+    "has no second way in: %s does not reach sign-in",
+    async (path) => {
+      const response = await send(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "alice@example.com", password: "correct-horse-battery" }),
+      });
+      expect(response.status).toBe(404);
+    },
+  );
+});
+
 describe("the consent page's lookup of the app's name", () => {
   it("returns the app's own name to a signed-in user, and only the public fields", async () => {
     const client = (await (await register(["https://client.example/cb"])).json()) as { client_id: string };

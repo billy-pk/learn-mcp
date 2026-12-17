@@ -22,9 +22,15 @@ type Reply = { status: number; headers: Headers; body: any };
 // A tiny stand-in for a browser: it keeps the session cookie between requests.
 export class Browser {
   private cookies = new Map<string, string>();
+  // Sign-ins are limited per address, so each browser gets its own, as separate people would have.
+  private ip = `2001:db8:${crypto.randomUUID().slice(0, 4)}:${crypto.randomUUID().slice(0, 4)}::1`;
 
   async send(method: string, path: string, body?: unknown, form?: URLSearchParams): Promise<Reply> {
-    const headers: Record<string, string> = { Origin: ORIGIN, Host: "localhost" };
+    const headers: Record<string, string> = {
+      Origin: ORIGIN,
+      Host: "localhost",
+      "CF-Connecting-IP": this.ip,
+    };
     if (this.cookies.size) {
       headers.Cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
     }
@@ -57,8 +63,7 @@ export type Connection = { token: string; userId: string; orgId: string };
 
 // Does what Claude or ChatGPT does when a user adds the connector: register as a client, get sent
 // to the sign-in page, sign in there, choose a company, consent, and swap the code for an access
-// token. No shortcuts, so the tests
-// exercise the real token the server will see.
+// token. No shortcuts, so the tests exercise the real token the server will see.
 export async function connect(email: string, chooseOrgId?: string): Promise<Connection> {
   const browser = new Browser(); // no session yet, exactly as when an app first sends someone here
   const password = "correct-horse-battery";

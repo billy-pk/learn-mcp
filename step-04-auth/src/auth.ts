@@ -79,7 +79,10 @@ export function createAuth(env: AuthEnv) {
 
       // Companies (tenants) and roles. creatorRole makes the person who creates a company an
       // admin, so this step has just two roles in use: admin and member.
-      organization({ creatorRole: "admin" }),
+      // Sign-up does not check that an email address is yours, so an invitation sent to an address
+      // cannot be accepted until that address is verified. Nothing here verifies one yet, so for
+      // now nobody can join a company this way, which is the safe side to be on.
+      organization({ creatorRole: "admin", requireEmailVerificationOnInvitation: true }),
 
       // mcp() IS the OAuth server (it wraps oauthProvider, so never add oauthProvider as well).
       // It also serves the "protected resource" document clients use to find it.

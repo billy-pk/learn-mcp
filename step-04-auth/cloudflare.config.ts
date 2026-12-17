@@ -20,6 +20,9 @@ export default defineConfig(({ mode }) => ({
       NOTES: bindings.kv({ id: "bdf3b6051955401ea9cedc082f9f2ab3" }),
       // The learn-mcp-step-04-auth database: Better Auth's users, sessions and companies only.
       DB: bindings.d1({ id: "5d553bfe-9a07-4e8f-a973-30ce12e473e6" }),
+      // At most 10 sign-ins or sign-ups a minute from one address (counted per Cloudflare location).
+      // The namespace is a number we choose. It must be unique in the account, or counts are shared.
+      SIGN_IN_LIMIT: bindings.rateLimit({ namespace: "1004", simple: { limit: 10, period: 60 } }),
       // Not a secret, so it is written here, not in .dev.vars.
       BETTER_AUTH_URL: bindings.text(mode === "development" ? LOCAL_URL : DEPLOYED_URL),
       // Signs and encrypts auth data. A secret: set it with `cf workers secrets update` (never here).

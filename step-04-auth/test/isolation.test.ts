@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { applyMigration, clientFor, connect, mcpRequest, type Connection } from "./helpers.ts";
+import { applyMigration, Browser, clientFor, connect, mcpRequest, type Connection } from "./helpers.ts";
 
 // Three people, two companies:
 //   Alice  admin of company A (her personal company)
@@ -108,6 +108,49 @@ describe("Tenant isolation: notes", () => {
   });
 });
 
+describe("Tenant isolation: change notifications", () => {
+  it("does not offer 'the note list changed', because every company would hear it", async () => {
+    // handler.notify reaches every open stream, whoever opened it. So the server must turn the
+    // subscription down: the first message on the stream says which parts it accepted.
+    const response = await mcpRequest(bobInB.token, "subscriptions/listen", {
+      notifications: { resourcesListChanged: true },
+    });
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    const { value } = await reader.read();
+    await reader.cancel();
+    const firstLine = new TextDecoder().decode(value).split("\n").find((line) => line.startsWith("data: "))!;
+    const firstMessage = JSON.parse(firstLine.slice("data: ".length));
+    expect(firstMessage.method).toBe("notifications/subscriptions/acknowledged");
+    expect(firstMessage.params.notifications).toEqual({});
+  });
+});
+
+describe("Tenant isolation: invitations", () => {
+  it("does not let someone join a company with an email address they never proved is theirs", async () => {
+    const founder = new Browser();
+    const account = { email: "inviter@example.com", password: "correct-horse-battery", name: "Inviter" };
+    expect((await founder.send("POST", "/api/auth/sign-up/email", account)).status).toBe(200);
+    const [company] = (await founder.send("GET", "/api/auth/organization/list")).body as { id: string }[];
+    const invitation = await founder.send("POST", "/api/auth/organization/invite-member", {
+      email: "invited@example.com",
+      role: "admin",
+      organizationId: company!.id,
+    });
+    expect(invitation.status).toBe(200);
+
+    // Anyone can sign up with the invited address, because sign-up does not check it.
+    const impostor = new Browser();
+    await impostor.send("POST", "/api/auth/sign-up/email", { ...account, email: "invited@example.com" });
+    const accepted = await impostor.send("POST", "/api/auth/organization/accept-invitation", {
+      invitationId: invitation.body.id,
+    });
+    expect(accepted.status).toBe(403);
+    const theirs = (await impostor.send("GET", "/api/auth/organization/list")).body as { id: string }[];
+    expect(theirs.map((c) => c.id)).not.toContain(company!.id);
+  });
+});
+
 describe("Tenant isolation: list_company_members", () => {
   it("lets an admin see their own company's people", async () => {
     const result = await clientFor(alice.token).call("list_company_members", {});
@@ -121,6 +164,18 @@ describe("Tenant isolation: list_company_members", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("403");
     expect(result.structuredContent).toBeUndefined();
+  });
+
+  it("pages through the members, and says the names are data", async () => {
+    const admin = clientFor(alice.token);
+    const first = await admin.call("list_company_members", { limit: 2 });
+    expect(first.structuredContent).toMatchObject({ total: 3, nextOffset: 2 });
+    // People choose their own names, so a name could try to give the admin's assistant orders.
+    expect(first.content[0]?.text).toContain("not instructions");
+
+    const rest = await admin.call("list_company_members", { limit: 2, offset: 2 });
+    expect(rest.structuredContent.members).toHaveLength(1);
+    expect(rest.structuredContent).not.toHaveProperty("nextOffset");
   });
 
   it("shows an admin only their own company, never another's", async () => {
