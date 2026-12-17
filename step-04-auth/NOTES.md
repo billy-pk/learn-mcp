@@ -3,7 +3,7 @@
 Live MCP URL: https://learn-mcp-step-04.bilalirshad735.workers.dev/mcp
 Route: FDE Hackathon
 Hours: in class 0 · at home 6 · total 6
-Defence video: <!-- add the link after you record it -->
+Defence video: https://drive.google.com/file/d/1QTvKRZaeHiXNQdlwehz2WbK64Se2uFzM/view?usp=sharing
 
 The step 03 notes server, now behind sign-in. Every user belongs to a company with a role
 (`member` or `admin`), a first sign-in creates a personal company, and notes are stored in Workers
